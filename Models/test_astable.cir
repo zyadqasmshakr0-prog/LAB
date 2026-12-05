@@ -1,0 +1,41 @@
+* ==========================================
+* SHST GBT - 555.cir TEST
+* ==========================================
+
+.include "555.cir"
+
+* VCC = 5V
+VCC 8 0 DC 5
+
+* Trigger
+VTRIG 2 0 PULSE(5 0 0 1u 1u 5m 10m)
+
+* Reset = HIGH
+VRESET 4 0 DC 5
+
+* Control voltage
+VCTRL 5 0 DC 3.333
+
+* Timing capacitor
+C1 6 0 1u
+
+* Discharge/output load
+RLOAD 3 0 1k
+
+* 555
+XU1 0 2 3 4 5 6 7 8 555
+
+* Transient simulation
+.tran 10u 50m
+
+.control
+run
+
+print v(2)
+print v(3)
+print v(6)
+print v(7)
+
+.endc
+
+.end

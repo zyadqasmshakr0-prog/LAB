@@ -1,0 +1,158 @@
+* ============================================================
+* SHST GBT - 555 TIMER
+* ngspice compatible behavioral/XSPICE model
+*
+* External pin order used by SHST GBT:
+*
+* 1 THRES
+* 2 CONT
+* 3 TRIG
+* 4 RESET
+* 5 OUT
+* 6 DISC
+* 7 VCC
+* 8 GND
+*
+* ============================================================
+
+
+* ------------------------------------------------------------
+* SHST wrapper
+* ------------------------------------------------------------
+
+.SUBCKT 555 THRES CONT TRIG RESET OUT DISC VCC GND
+
+XCORE GND TRIG OUT RESET CONT THRES DISC VCC SHST_555_CORE
+
+.ENDS 555
+
+
+
+* ============================================================
+* Internal 555 behavioral core
+*
+* Internal order:
+*
+* GND TRIG OUT RESET CONT THRES DISC VCC
+*
+* ============================================================
+
+.SUBCKT SHST_555_CORE GND TRIG OUT RESET CONT THRES DISC VCC
+
+
+* ------------------------------------------------------------
+* Internal resistor divider
+* ------------------------------------------------------------
+
+RINT1 VCC NCTRL 5000
+RINT2 NCTRL NTHRES 5000
+RINT3 NTHRES GND 5000
+
+
+* ------------------------------------------------------------
+* Comparator: Threshold
+* ------------------------------------------------------------
+
+XTHRESH THRES CONT NRESET_CMP SHST_COMP
+
+
+* ------------------------------------------------------------
+* Comparator: Trigger
+* ------------------------------------------------------------
+
+XTRIG NTHRES TRIG NSET_CMP SHST_COMP
+
+
+* ------------------------------------------------------------
+* Digital control section
+* ------------------------------------------------------------
+
+ARESET NRESET_CMP NRESET_DIG SHST_INV
+
+ASET NSET_CMP NSET_DIG SHST_INV
+
+
+* ------------------------------------------------------------
+* Reset input
+* ------------------------------------------------------------
+
+ARESETIN RESET NRESET_PIN SHST_INV
+
+
+* ------------------------------------------------------------
+* Simple latch
+* ------------------------------------------------------------
+
+ALATCH NSET_DIG NRESET_DIG Q QBAR SHST_LATCH
+
+
+* ------------------------------------------------------------
+* Output driver
+* ------------------------------------------------------------
+
+AOUT Q OUT SHST_DAC
+
+
+* ------------------------------------------------------------
+* Discharge driver
+* ------------------------------------------------------------
+
+ADISC QBAR DISC SHST_DAC_DISCH
+
+
+* ------------------------------------------------------------
+* Models
+* ------------------------------------------------------------
+
+
+.MODEL SHST_COMP d_buffer
+
+
+.MODEL SHST_INV d_inverter(
++ rise_delay=1n
++ fall_delay=1n
++ input_load=1p
+)
+
+
+.MODEL SHST_DAC dac_bridge(
++ out_low=0.1
++ out_high=4.9
++ out_undef=2.5
++ input_load=1p
++ t_rise=10n
++ t_fall=10n
+)
+
+
+.MODEL SHST_DAC_DISCH dac_bridge(
++ out_low=0.1
++ out_high=4.9
++ out_undef=0
++ input_load=1p
++ t_rise=10n
++ t_fall=10n
+)
+
+
+* ------------------------------------------------------------
+* Comparator model
+* ------------------------------------------------------------
+
+.MODEL SHST_COMP d_xor(
++ input_load=1p
+)
+
+
+* ------------------------------------------------------------
+* Latch
+* ------------------------------------------------------------
+
+.MODEL SHST_LATCH d_sr(
++ clk_delay=1n
++ set_delay=1n
++ reset_delay=1n
+)
+
+
+.ENDS SHST_555_CORE

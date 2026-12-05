@@ -1,0 +1,61 @@
+.TITLE Missing Pulse Detector Test Harness -- 5t3.cir
+
+.include 555.cir
+
+V1 10 0 pulse (4.9 0.1 90u 10n 10n 10u 100u)   $ the pulse train
+V2 11 0 pwl (0 4.4 0.45m 4.4 0.450010m 0.2 0.55m 0.2 0.550010m 4.4) $ the pulse to make a miss
+V4  4 0 pwl (0 4.9   10u 4.9    10.01u 0.5  10.21u 0.5      10.22u 4.9)
+
+a0 30 35 inv1       $ invert the pulse shaper
+
+a1 [20 35] 31  or1  $ make the missing pulse in the digital domain
+
+abridge1 [31] [2] dac1  $ bridge the missing pulse back to the analog domain
+
+
+C1 5 0 0.01u
+RL 3 8 10k
+RA 7 8 1.2k
+C2 7 0 0.1u  ic=0V
+Q1 0 2 7 P 
+R1 2 3 2k
+
+X1 0 2 3 4 5 7 7 8 555
+
+V3 8 0 5
+
+
+.control
+destroy all
+tran 1e-6 1e-3
+
+let missing_pulse_train = v(2)+12
+settype voltage missing_pulse_train
+let output = v(3)+6
+settype voltage output
+let capacitor_voltage = v(7)
+settype voltage capacitor_voltage
+set color0=white
+plot output missing_pulse_train capacitor_voltage
+eprvcd x1.21 x1.22 x1.23 x1.24 x1.25 x1.31 > mpd.vcd
+.endc
+
+*
+* MOdels
+*
+.model adc_buff adc_bridge(in_low = 0.3 in_high = 3.5)
+abridge3 [10 11] [20 30] adc_buff
+
+.model inv1 d_inverter(rise_delay = 0.5e-9 fall_delay = 0.3e-9
++ input_load = 0.5e-12)
+
+.model or1 d_or(rise_delay = 0.5e-9 fall_delay = 0.3e-9
++ input_load = 0.5e-12)
+
+.model P PNP
+
+.model dac1 dac_bridge(out_low = 0.1 out_high = 4.9 out_undef = 2.2
++ input_load = 5.0e-12 t_rise = 5e-9
++ t_fall = 5e-9)
+
+.end

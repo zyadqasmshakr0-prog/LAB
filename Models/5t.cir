@@ -1,0 +1,69 @@
+.TITLE 555 Behavioral model tester -- 5t.cir
+
+.include 555.cir
+
+.param ASTABLE_RESET_TEST=1
+
+* A reset pulse
+.if (ASTABLE_RESET_TEST)  $ reset the Astable circuit mid stream
+V3 4 0 pwl (0 4.9 1.7e-3 4.9 1.71e-3 0.1 1.8e-3 0.1 1.81e-3 4.9) $ bash it!
+.else  $ reset at the beginning only
+V3 4 0 pwl (0 4.9 1000e-9 4.9 1001e-9 0.1 1020e-9 0.1 1021e-9 4.9)  $ a nice pristene pulse
+.endif
+
+
+* Astable circuit
+
+R1 8 7 4.8k
+R2 7 6 4.8k
+C1 6 0 0.1u ic=0V
+
+C2 5 0 0.01u
+ 
+V1 8 0 5
+
+X1 0 6 3 4 5 6 7 8 555
+
+* Monostable circuit
+
+R3 8 17 9.1k
+C3 17 0 0.01u ic=0v
+C4 15 0 0.01u
+
+V2 12 0 pulse (4.9 0.1 0.1e-3 1u 1u 30u 350e-6)
+
+X2 0 12 13 8 15 17 17 8 555 
+
+.control 
+destroy all
+
+tran 1e-6 5e-3 uic
+
+let capacitor_voltage = v(6)
+settype voltage capacitor_voltage
+let astable_output = v(3)
+settype voltage astable_output
+let reset = v(4)+5
+settype voltage reset
+
+meas tran astable_period TRIG v(3) VAL=2.5 RISE=3 TARG v(3) VAL=2.5 RISE=4
+let astable_frequency = 1.0/astable_period
+print astable_frequency
+
+set color0=white
+plot astable_output capacitor_voltage reset title "Astable Example"
+
+let monostable_trigger = v(12)+12
+settype voltage monostable_trigger
+let monostable_output = v(13)+6
+settype voltage monostable_output
+let monostable_capacitor_voltage = v(17)
+settype voltage monostable_capacitor_voltage
+
+plot monostable_capacitor_voltage monostable_trigger monostable_output xlimit 0 1e-3 title "Monostable Example"
+echo " "
+meas tran monostable_pulse_width   TRIG v(13) VAL=0.5 RISE=2 TARG v(13) VAL=0.5 FALL=2
+meas tran monostable_trigger_delay TRIG v(12) VAL=2.5 FALL=2 TARG V(13) VAL=2.5 RISE=2
+
+.endc
+.end

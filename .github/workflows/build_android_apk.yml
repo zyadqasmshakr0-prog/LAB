@@ -1,0 +1,144 @@
+name: Build SHST_GBT Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Project
+        uses: actions/checkout@v4
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool bison flex patchelf curl unzip
+
+      - name: Locate Android SDK & NDK
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          NDK=$(ls -d "$SDK"/ndk/* | sort -V | tail -n 1)
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -n 1)
+          PLAT=$(ls "$SDK"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          echo "ANDROID_SDK=$SDK" >> $GITHUB_ENV
+          echo "ANDROID_NDK=$NDK" >> $GITHUB_ENV
+          echo "BUILD_TOOLS=$BT" >> $GITHUB_ENV
+          echo "PLATFORM_JAR=$PLAT" >> $GITHUB_ENV
+          echo "TOOLCHAIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64" >> $GITHUB_ENV
+          echo "Using NDK=$NDK | BuildTools=$BT"
+
+      - name: Cross-Compile Raylib 5.0 for Android ARM64
+        run: |
+          git clone --depth 1 --branch 5.0 https://github.com/raysan5/raylib.git /tmp/raylib
+          mkdir -p /tmp/raylib_build
+          CC="$TOOLCHAIN/bin/aarch64-linux-android29-clang"
+          AR="$TOOLCHAIN/bin/llvm-ar"
+          INC="-I/tmp/raylib/src -I/tmp/raylib/src/external/glfw/include -I$ANDROID_NDK/sources/android/native_app_glue"
+          for f in rcore rshapes rtextures rtext rmodels raudio utils; do
+            $CC -c /tmp/raylib/src/${f}.c -o /tmp/raylib_build/${f}.o -O2 -fPIC -DPLATFORM_ANDROID -DGRAPHICS_API_OPENGL_ES2 $INC
+          done
+          $CC -c "$ANDROID_NDK/sources/android/native_app_glue/android_native_app_glue.c" -o /tmp/raylib_build/glue.o -O2 -fPIC
+          $AR rcs /tmp/raylib_build/libraylib.a /tmp/raylib_build/*.o
+
+      - name: Cross-Compile ngspice (libngspice.so) for Android ARM64
+        run: |
+          curl -L -o /tmp/ngspice.tar.gz "https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/43/ngspice-43.tar.gz"
+          tar -xzf /tmp/ngspice.tar.gz -C /tmp
+          cd /tmp/ngspice-43
+          export CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
+          export CXX="$TOOLCHAIN/bin/aarch64-linux-android24-clang++"
+          export AR="$TOOLCHAIN/bin/llvm-ar"
+          export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+          export STRIP="$TOOLCHAIN/bin/llvm-strip"
+          ./configure --host=aarch64-linux-android \
+            --with-ngshared --disable-debug --disable-openmp --disable-xspice \
+            --without-x --disable-readline --without-editline \
+            ac_cv_func_malloc_0_nonnull=yes ac_cv_func_realloc_0_nonnull=yes \
+            CFLAGS="-O2 -fPIC" LDFLAGS="-lm -llog"
+          make -j$(nproc)
+          mkdir -p /tmp/apk_stage/lib/arm64-v8a
+          cp src/.libs/libngspice.so /tmp/apk_stage/lib/arm64-v8a/libngspice.so
+          patchelf --set-soname libngspice.so /tmp/apk_stage/lib/arm64-v8a/libngspice.so
+
+      - name: Compile SHST_GBT C++ App into libmain.so
+        run: |
+          CXX="$TOOLCHAIN/bin/aarch64-linux-android29-clang++"
+          SRCS="main.cpp Core/Application.cpp Graphics/camera.cpp Graphics/TextRenderer.cpp \
+                Simulation/CircuitManager.cpp Simulation/NetlistGenerator.cpp Simulation/Resultparser.cpp Simulation/SpiceEngine.cpp \
+                UI/ProfessionalUI.cpp UI/PropertiesPanel.cpp UI/Sidebar.cpp \
+                Components/Component.cpp Components/wire.cpp Components/Battery.cpp Components/Resistor.cpp \
+                Components/Capacitor.cpp Components/Inductor.cpp Components/Diode.cpp Components/LED.cpp \
+                Components/Switch.cpp Components/Ground.cpp Components/Fuse.cpp Components/Transistor.cpp \
+                Components/MOSFET.cpp Components/Transformer.cpp Components/ACSource.cpp \
+                Components/VarResistor.cpp Components/CurrentSource.cpp Components/ExtraComponents.cpp"
+          $CXX -std=c++17 -O2 -shared -fPIC -DPLATFORM_ANDROID \
+            $SRCS \
+            -I. -I/tmp/raylib/src -ILibraries/raylib -ILibraries/ngspice -I"$ANDROID_NDK/sources/android/native_app_glue" \
+            -L/tmp/raylib_build -L/tmp/apk_stage/lib/arm64-v8a \
+            -lraylib -lngspice -llog -landroid -lEGL -lGLESv2 -lOpenSLES -latomic -lm \
+            -Wl,--export-dynamic -Wl,-u,ANativeActivity_onCreate \
+            -o /tmp/apk_stage/lib/arm64-v8a/libmain.so
+          cp "$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" /tmp/apk_stage/lib/arm64-v8a/
+
+      - name: Package & Sign Android APK
+        run: |
+          mkdir -p /tmp/android_pkg/src/com/shstgbt/lab /tmp/android_pkg/res/values /tmp/android_pkg/assets
+          if [ -f assets/font.ttf ]; then cp assets/font.ttf /tmp/android_pkg/assets/font.ttf; fi
+
+          cat << 'EOF' > /tmp/android_pkg/src/com/shstgbt/lab/NativeLoader.java
+          package com.shstgbt.lab;
+          public class NativeLoader extends android.app.NativeActivity {
+              static {
+                  System.loadLibrary("c++_shared");
+                  System.loadLibrary("ngspice");
+                  System.loadLibrary("main");
+              }
+          }
+          EOF
+
+          cat << 'EOF' > /tmp/android_pkg/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.shstgbt.lab"
+              android:versionCode="1"
+              android:versionName="1.0">
+              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="33" />
+              <uses-feature android:glEsVersion="0x00020000" android:required="true" />
+              <application android:label="SHST GBT Lab" android:hasCode="true" android:extractNativeLibs="true">
+                  <activity android:name="com.shstgbt.lab.NativeLoader"
+                      android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+                      android:screenOrientation="landscape"
+                      android:configChanges="orientation|keyboardHidden|screenSize"
+                      android:exported="true">
+                      <meta-data android:name="android.app.lib_name" android:value="main" />
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          mkdir -p /tmp/android_pkg/obj
+          javac --release 8 -classpath "$PLATFORM_JAR" -d /tmp/android_pkg/obj /tmp/android_pkg/src/com/shstgbt/lab/NativeLoader.java
+          "$BUILD_TOOLS/d8" --lib "$PLATFORM_JAR" --output /tmp/apk_stage /tmp/android_pkg/obj/com/shstgbt/lab/NativeLoader.class
+
+          "$BUILD_TOOLS/aapt" package -f -M /tmp/android_pkg/AndroidManifest.xml \
+            -S /tmp/android_pkg/res -A /tmp/android_pkg/assets \
+            -I "$PLATFORM_JAR" -F /tmp/unaligned.apk /tmp/apk_stage
+
+          "$BUILD_TOOLS/zipalign" -f 4 /tmp/unaligned.apk /tmp/aligned.apk
+          keytool -genkeypair -keystore /tmp/debug.keystore -storepass android -keypass android \
+            -alias shstkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=SHST_GBT,O=Lab,C=YE"
+          "$BUILD_TOOLS/apksigner" sign --ks /tmp/debug.keystore --ks-pass pass:android --key-pass pass:android \
+            --out SHST_GBT_Android.apk /tmp/aligned.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHST_GBT_Android_APK
+          path: SHST_GBT_Android.apk

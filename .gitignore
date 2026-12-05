@@ -1,0 +1,6 @@
+*.exe
+*.o
+*.dll
+*.a
+circuit.cir
+debug_netlist.txt

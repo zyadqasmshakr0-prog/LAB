@@ -1,0 +1,24 @@
+* SHST XSPICE SUMMER TEST
+
+V1 IN1 0 DC 5
+V2 IN2 0 DC 2
+
+A1 [IN1 IN2] OUT SUM_TEST
+
+.model SUM_TEST summer(
++ in_offset=[0 0]
++ in_gain=[1 1]
++ out_gain=1
++ out_offset=0
+)
+
+R1 OUT 0 1k
+
+.control
+op
+print v(IN1)
+print v(IN2)
+print v(OUT)
+.endc
+
+.end

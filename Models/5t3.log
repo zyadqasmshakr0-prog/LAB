@@ -1,0 +1,66 @@
+******
+** ngspice-38 : Circuit level simulation program
+** The U. C. Berkeley CAD Group
+** Copyright 1985-1994, Regents of the University of California.
+** Copyright 2001-2022, The ngspice team.
+** Please get your ngspice manual from http://ngspice.sourceforge.net/docs.html
+** Please file your bug-reports at http://ngspice.sourceforge.net/bugrep.html
+** Creation Date: Oct 29 2022   15:21:43
+******
+
+Note: Compatibility modes selected: ps lt a
+
+
+Warning: Nesting of subcircuits with parameters is only marginally supported!
+
+warning, can't find model 'controls' from line
+    abridge [11 12] [22 21] adc_buff $ bridge from comparitors to set reset controls
+warning, can't find model 'data' from line
+    a0 z1 pulldown1 $ pull-down for unused clock and data
+warning, can't find model 'flop' from line
+    a1 z1 z1 21 25 23 24 flop1 $ the flip flop
+warning, can't find model 'q1' from line
+    abridge1 [24] [13] dac1 $ bridge qbar to discharge timing cap, turn on q1
+warning, can't find model 'transistor' from line
+    q1 7 13 1 n $ the discharge transistor
+warning, can't find model 'digital' from line
+    abridge3 [4] [30] adc_buff $ bridge pin 4 to digital
+warning, can't find model 'shaper' from line
+    a0 30 35 inv1 $ invert the pulse shaper
+warning, can't find model 'domain' from line
+    a1 [20 35] 31 or1 $ make the missing pulse in the digital domain
+warning, can't find model 'domain' from line
+    abridge1 [31] [2] dac1 $ bridge the missing pulse back to the analog domain
+
+Circuit: Missing Pulse Detector Test Harness -- 5t3.cir
+
+Netlist line no. 0:
+Subckt call, symbol $ not understood
+Netlist line no. 0:
+ Mismatch: 2 formal but 3 actual params.
+p_supply=the;m_supply=reset;
+Netlist line no. 0:
+Undefined parameter [the]
+Netlist line no. 0:
+ Formula() error.
+      p_supply=the; m_supply=reset;
+Netlist line no. 0:
+Undefined parameter [m_supply]
+Netlist line no. 0:
+Cannot compute substitute
+Netlist line no. 0:
+Subckt call, symbol $ not understood
+Netlist line no. 0:
+ Mismatch: 2 formal but 3 actual params.
+p_supply=the;m_supply=set;
+Netlist line no. 0:
+Undefined parameter [the]
+Netlist line no. 0:
+ Formula() error.
+      p_supply=the; m_supply=set;
+Netlist line no. 0:
+Undefined parameter [m_supply]
+Netlist line no. 0:
+Cannot compute substitute
+Numparam expansion errors: Run Spice anyway? y/n ?
+ngspice-38 done

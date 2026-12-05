@@ -1,0 +1,76 @@
+******
+** ngspice-38 : Circuit level simulation program
+** The U. C. Berkeley CAD Group
+** Copyright 1985-1994, Regents of the University of California.
+** Copyright 2001-2022, The ngspice team.
+** Please get your ngspice manual from http://ngspice.sourceforge.net/docs.html
+** Please file your bug-reports at http://ngspice.sourceforge.net/bugrep.html
+** Creation Date: Oct 29 2022   15:21:43
+******
+
+Note: Compatibility modes selected: ps lt a
+
+
+Warning: Nesting of subcircuits with parameters is only marginally supported!
+
+
+Circuit: 555 Behavioral model tester -- 5t.cir
+
+Netlist line no. 0:
+Subckt call, symbol $ not understood
+Netlist line no. 0:
+ Mismatch: 2 formal but 3 actual params.
+p_supply=the;m_supply=reset;
+Netlist line no. 0:
+Undefined parameter [the]
+Netlist line no. 0:
+ Formula() error.
+      p_supply=the; m_supply=reset;
+Netlist line no. 0:
+Undefined parameter [m_supply]
+Netlist line no. 0:
+Cannot compute substitute
+Netlist line no. 0:
+Subckt call, symbol $ not understood
+Netlist line no. 0:
+ Mismatch: 2 formal but 3 actual params.
+p_supply=the;m_supply=set;
+Netlist line no. 0:
+Undefined parameter [the]
+Netlist line no. 0:
+ Formula() error.
+      p_supply=the; m_supply=set;
+Netlist line no. 0:
+Undefined parameter [m_supply]
+Netlist line no. 0:
+Cannot compute substitute
+Netlist line no. 0:
+Subckt call, symbol $ not understood
+Netlist line no. 0:
+ Mismatch: 2 formal but 3 actual params.
+p_supply=the;m_supply=reset;
+Netlist line no. 0:
+Undefined parameter [the]
+Netlist line no. 0:
+ Formula() error.
+      p_supply=the; m_supply=reset;
+Netlist line no. 0:
+Undefined parameter [m_supply]
+Netlist line no. 0:
+Cannot compute substitute
+Netlist line no. 0:
+Subckt call, symbol $ not understood
+Netlist line no. 0:
+ Mismatch: 2 formal but 3 actual params.
+p_supply=the;m_supply=set;
+Netlist line no. 0:
+Undefined parameter [the]
+Netlist line no. 0:
+ Formula() error.
+      p_supply=the; m_supply=set;
+Netlist line no. 0:
+Undefined parameter [m_supply]
+Netlist line no. 0:
+Cannot compute substitute
+Numparam expansion errors: Run Spice anyway? y/n ?
+ngspice-38 done
