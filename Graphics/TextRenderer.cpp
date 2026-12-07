@@ -137,7 +137,7 @@ const char* TextRenderer::Tr(const char* key) {
         {"ScopesBtn", "\u0627\u0644\u0645\u0648\u062C\u0627\u062A"},
         {"PanLock", "\u062A\u062D\u0631\u064A\u0643 \u0627\u0644\u0634\u0627\u0634\u0629"},
         {"EditMode", "\u062A\u062D\u0631\u064A\u0643 \u0627\u0644\u0639\u0646\u0627\u0635\u0631"},
-        {"Press RUN", "\u0627\u0636\u063A\u0637 \u062A\u0634\u063A\u064A\u0644"}
+        {"CancelWire", "\u0625\u0644\u063A\u0627\u0621 \u0627\u0644\u0633\u0644\u0643"}, {"Press RUN", "\u0627\u0636\u063A\u0637 \u062A\u0634\u063A\u064A\u0644"}
     };
     auto it = AR.find(key);
     return (it != AR.end()) ? it->second : key;

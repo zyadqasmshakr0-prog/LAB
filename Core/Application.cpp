@@ -23,14 +23,16 @@
 #include <cmath>
 #include <map>
 
+static const float LONG_PRESS_SEC = 0.26f;
+
 Application::Application(int w, int h, const char* t) : windowWidth(w), windowHeight(h), windowTitle(t) {}
 Application::~Application() { TextRenderer::Shutdown(); delete circuitManager; delete wsCamera; CloseWindow(); }
 
 void Application::Init() {
-    #if defined(PLATFORM_ANDROID)
+#if defined(PLATFORM_ANDROID)
     SetConfigFlags(0);
     InitWindow(0, 0, windowTitle);
-    showScopes = false; // مساحة عمل أكبر افتراضياً على الهاتف، وتُفتح بضغطة على (الموجات)
+    showScopes = false;
 #else
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(1100, 680, windowTitle);
@@ -56,6 +58,137 @@ bool Application::IsMouseInWorkspace() const {
     int scopeH = propertiesPanel.GetScopeHeight(showScopes);
     Vector2 m = GetMousePosition();
     return m.x > leftW && m.x < (sw - rightW) && m.y > 64 && m.y < (sh - 34 - scopeH);
+}
+
+// =============================================================================
+// محرك التراجع والإعادة الكامل (يحفظ العناصر وخصائصها والأسلاك الموصلة بدقة!)
+// =============================================================================
+CircuitSnapshot Application::CaptureSnapshot() const {
+    CircuitSnapshot snap;
+    snap.nextNum = nextComponentNumber;
+    std::map<const Pin*, std::pair<int,int>> pinMap;
+
+    for (int ci = 0; ci < (int)workspaceComponents.size(); ++ci) {
+        const Component* c = workspaceComponents[ci].get();
+        CompSnapshot cs;
+        cs.type = c->type; cs.id = c->GetId(); cs.value = c->value;
+        cs.pos = c->GetPosition(); cs.rot = c->GetRotation();
+
+        if (auto* b = dynamic_cast<const Battery*>(c))        { cs.e1 = b->amperageValue; cs.e2 = b->internalResistanceValue; }
+        else if (auto* a = dynamic_cast<const ACSource*>(c))  { cs.e1 = a->frequency; cs.e2 = a->dcOffset; cs.e3 = a->waveType; }
+        else if (auto* l = dynamic_cast<const LED*>(c))       { cs.e1 = l->forwardVoltage; cs.e2 = l->maxCurrentMa; cs.e3 = l->seriesResistance; }
+        else if (auto* vr = dynamic_cast<const VarResistor*>(c)) { cs.fVal = vr->wiperPercent; }
+        else if (auto* sw = dynamic_cast<const Switch*>(c))   { cs.bVal = sw->isClosed; }
+        else if (auto* sp = dynamic_cast<const SPDTSwitch*>(c)) { cs.bVal = sp->throwB; }
+        else if (auto* t = dynamic_cast<const Transistor*>(c)){ cs.e1 = t->betaValue; cs.e2 = t->typeValue; }
+        else if (auto* m = dynamic_cast<const MOSFET*>(c))    { cs.e1 = m->vtoValue; cs.e2 = m->typeValue; }
+        else if (auto* tr = dynamic_cast<const Transformer*>(c)) { cs.e1 = tr->l1Value; cs.e2 = tr->l2Value; }
+        else if (auto* ec = dynamic_cast<const ElectrolyticCap*>(c)) { cs.e1 = ec->maxVoltage; }
+        else if (auto* lp = dynamic_cast<const Lamp*>(c))     { cs.e1 = lp->ratedPower; }
+        else if (auto* dm = dynamic_cast<const DCMotor*>(c))  { cs.e1 = dm->inductance; }
+        else if (auto* rl = dynamic_cast<const Relay*>(c))    { cs.e1 = rl->coilRes; }
+        else if (auto* vp = dynamic_cast<const VoltageProbe*>(c)) { cs.iVal = vp->channel; }
+
+        snap.comps.push_back(cs);
+        const auto& ps = c->GetPins();
+        for (int pi = 0; pi < (int)ps.size(); ++pi) pinMap[&ps[pi]] = {ci, pi};
+    }
+
+    for (const auto& w : wires) {
+        auto it1 = pinMap.find(w.connectedStartPin);
+        auto it2 = pinMap.find(w.connectedEndPin);
+        if (it1 != pinMap.end() && it2 != pinMap.end()) {
+            snap.wires.push_back({it1->second.first, it1->second.second, it2->second.first, it2->second.second, w.waypoints});
+        }
+    }
+    return snap;
+}
+
+void Application::RestoreSnapshot(const CircuitSnapshot& snap) {
+    StopSimulation();
+    wires.clear(); workspaceComponents.clear();
+    selectedComponent = nullptr; holdingComponent = nullptr;
+    isDrawingWire = isDraggingComponent = isPanningEmpty = false;
+    wireStartPin = nullptr; currentWireWaypoints.clear();
+    propertiesPanel.Clear();
+    nextComponentNumber = snap.nextNum;
+
+    for (const auto& cs : snap.comps) {
+        std::unique_ptr<Component> c;
+        if      (cs.type=="Resistor")        c = std::make_unique<Resistor>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="VarResistor")     { auto x=std::make_unique<VarResistor>(cs.pos,cs.id,cs.value); x->wiperPercent=cs.fVal; c=std::move(x); }
+        else if (cs.type=="Battery")         { auto x=std::make_unique<Battery>(cs.pos,cs.id,cs.value); x->amperageValue=cs.e1; x->internalResistanceValue=cs.e2; c=std::move(x); }
+        else if (cs.type=="ACSource")        { auto x=std::make_unique<ACSource>(cs.pos,cs.id,cs.value); x->frequency=cs.e1; x->dcOffset=cs.e2; x->waveType=cs.e3; c=std::move(x); }
+        else if (cs.type=="CurrentSource")   c = std::make_unique<CurrentSource>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="LED")             { auto x=std::make_unique<LED>(cs.pos,cs.id,cs.value); x->forwardVoltage=cs.e1; x->maxCurrentMa=cs.e2; x->seriesResistance=cs.e3; c=std::move(x); }
+        else if (cs.type=="Diode")           c = std::make_unique<Diode>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="ZenerDiode")      c = std::make_unique<ZenerDiode>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="Capacitor")       c = std::make_unique<Capacitor>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="ElectrolyticCap") { auto x=std::make_unique<ElectrolyticCap>(cs.pos,cs.id,cs.value); x->maxVoltage=cs.e1; c=std::move(x); }
+        else if (cs.type=="Inductor")        c = std::make_unique<Inductor>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="Switch")          { auto x=std::make_unique<Switch>(cs.pos,cs.id,cs.value); x->isClosed=cs.bVal; c=std::move(x); }
+        else if (cs.type=="SPDTSwitch")      { auto x=std::make_unique<SPDTSwitch>(cs.pos,cs.id,cs.value); x->throwB=cs.bVal; c=std::move(x); }
+        else if (cs.type=="PushButton")      c = std::make_unique<PushButton>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="Ground")          c = std::make_unique<Ground>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="Fuse")            c = std::make_unique<Fuse>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="Transistor")      { auto x=std::make_unique<Transistor>(cs.pos,cs.id,cs.value); x->betaValue=cs.e1; x->typeValue=cs.e2; c=std::move(x); }
+        else if (cs.type=="MOSFET")          { auto x=std::make_unique<MOSFET>(cs.pos,cs.id,cs.value); x->vtoValue=cs.e1; x->typeValue=cs.e2; c=std::move(x); }
+        else if (cs.type=="Transformer")     { auto x=std::make_unique<Transformer>(cs.pos,cs.id,cs.value); x->l1Value=cs.e1; x->l2Value=cs.e2; c=std::move(x); }
+        else if (cs.type=="Lamp")            { auto x=std::make_unique<Lamp>(cs.pos,cs.id,cs.value); x->ratedPower=cs.e1; c=std::move(x); }
+        else if (cs.type=="DCMotor")         { auto x=std::make_unique<DCMotor>(cs.pos,cs.id,cs.value); x->inductance=cs.e1; c=std::move(x); }
+        else if (cs.type=="Relay")           { auto x=std::make_unique<Relay>(cs.pos,cs.id,cs.value); x->coilRes=cs.e1; c=std::move(x); }
+        else if (cs.type=="Voltmeter")       c = std::make_unique<Voltmeter>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="Ammeter")         c = std::make_unique<Ammeter>(cs.pos, cs.id, cs.value);
+        else if (cs.type=="VoltageProbe")    c = std::make_unique<VoltageProbe>(cs.pos, cs.id, cs.iVal);
+        if (c) { c->SetRotation(cs.rot); workspaceComponents.push_back(std::move(c)); }
+    }
+
+    for (const auto& ws : snap.wires) {
+        if (ws.c1>=0 && ws.c1<(int)workspaceComponents.size() && ws.c2>=0 && ws.c2<(int)workspaceComponents.size()) {
+            auto& ps1 = workspaceComponents[ws.c1]->GetPins();
+            auto& ps2 = workspaceComponents[ws.c2]->GetPins();
+            if (ws.p1>=0 && ws.p1<(int)ps1.size() && ws.p2>=0 && ws.p2<(int)ps2.size()) {
+                Wire w(ps1[ws.p1].worldPosition, ps2[ws.p2].worldPosition);
+                w.connectedStartPin = &ps1[ws.p1]; w.connectedEndPin = &ps2[ws.p2];
+                w.waypoints = ws.waypoints;
+                wires.push_back(w);
+            }
+        }
+    }
+}
+
+void Application::PushUndoState() {
+    undoStack.push_back(CaptureSnapshot());
+    if (undoStack.size() > 40) undoStack.erase(undoStack.begin());
+    redoStack.clear();
+}
+void Application::PerformUndo() {
+    if (undoStack.empty()) return;
+    redoStack.push_back(CaptureSnapshot());
+    CircuitSnapshot prev = std::move(undoStack.back());
+    undoStack.pop_back();
+    RestoreSnapshot(prev);
+}
+void Application::PerformRedo() {
+    if (redoStack.empty()) return;
+    undoStack.push_back(CaptureSnapshot());
+    CircuitSnapshot nxt = std::move(redoStack.back());
+    redoStack.pop_back();
+    RestoreSnapshot(nxt);
+}
+
+Pin* Application::FindClosestPin(Vector2 mw, float maxDist) const {
+    Pin* best = nullptr;
+    float bestD2 = maxDist * maxDist;
+    for (const auto& c : workspaceComponents) {
+        auto& ps = const_cast<Component*>(c.get())->GetPins();
+        for (auto& p : ps) {
+            float dx = mw.x - p.worldPosition.x, dy = mw.y - p.worldPosition.y;
+            float d2 = dx*dx + dy*dy;
+            if (d2 < bestD2) { bestD2 = d2; best = &p; }
+        }
+    }
+    return best;
 }
 
 void Application::RunSimulation() {
@@ -89,6 +222,7 @@ void Application::FitCircuitToScreen() {
 
 void Application::DuplicateSelected() {
     if (!selectedComponent) return;
+    PushUndoState();
     Vector2 pos = SnapToGrid({selectedComponent->GetPosition().x+40, selectedComponent->GetPosition().y+40});
     std::string n = std::to_string(nextComponentNumber++), t = selectedComponent->type, v = selectedComponent->value;
     std::unique_ptr<Component> cp;
@@ -126,7 +260,12 @@ void Application::DuplicateSelected() {
 }
 
 void Application::DeleteSelected() {
-    bool ch = false;
+    bool anySel = false;
+    for (const auto& c : workspaceComponents) if (c->GetIsSelected()) { anySel = true; break; }
+    for (const auto& w : wires) if (w.isSelected) { anySel = true; break; }
+    if (!anySel) return;
+
+    PushUndoState();
     for (auto it = workspaceComponents.begin(); it != workspaceComponents.end();) {
         if ((*it)->GetIsSelected()) {
             const auto& ps = (*it)->GetPins();
@@ -135,19 +274,20 @@ void Application::DeleteSelected() {
                 return false;
             }), wires.end());
             if (selectedComponent == it->get()) selectedComponent = nullptr;
-            it = workspaceComponents.erase(it); ch = true;
+            it = workspaceComponents.erase(it);
         } else ++it;
     }
-    size_t pw = wires.size();
     wires.erase(std::remove_if(wires.begin(), wires.end(), [](const Wire& w){return w.isSelected;}), wires.end());
-    if (wires.size() != pw) ch = true;
-    if (ch) { propertiesPanel.Clear(); StopSimulation(); }
+    propertiesPanel.Clear(); StopSimulation();
 }
 
 void Application::ClearWorkspace() {
+    if (!workspaceComponents.empty() || !wires.empty()) PushUndoState();
     StopSimulation(); wires.clear(); workspaceComponents.clear();
-    selectedComponent = nullptr; isDrawingWire = false; wireStartPin = nullptr;
-    currentWireWaypoints.clear(); propertiesPanel.Clear(); nextComponentNumber = 1;
+    selectedComponent = nullptr; holdingComponent = nullptr;
+    isDrawingWire = isDraggingComponent = isPanningEmpty = false;
+    wireStartPin = nullptr; currentWireWaypoints.clear();
+    propertiesPanel.Clear(); nextComponentNumber = 1;
 }
 
 void Application::LoadPresetCircuit(int idx) {
@@ -257,6 +397,7 @@ void Application::HandleSidebarActions() {
     Vector2 sp = SnapToGrid(GetScreenToWorld2D(vc, wsCamera->GetCamera()));
     sp.x += (nextComponentNumber%5)*20.0f; sp.y += (nextComponentNumber%5)*20.0f;
     auto addC = [&](std::unique_ptr<Component> c){
+        PushUndoState();
         for (auto& o : workspaceComponents) o->SetIsSelected(false);
         c->SetIsSelected(true); selectedComponent = c.get();
         workspaceComponents.push_back(std::move(c)); nextComponentNumber++; StopSimulation();
@@ -289,7 +430,10 @@ void Application::HandleSidebarActions() {
     else if (sidebar.IsButtonPressed("Transistor"))      addC(std::make_unique<Transistor>(sp,"Q"+n,"2N2222"));
     else if (sidebar.IsButtonPressed("MOSFET"))          addC(std::make_unique<MOSFET>(sp,"M"+n,"IRFZ44N"));
     else if (sidebar.IsButtonPressed("Transformer"))     addC(std::make_unique<Transformer>(sp,"TR"+n,"0.99"));
-    else if (sidebar.IsButtonPressed("Rotate")) { for (auto& c : workspaceComponents) if (c->GetIsSelected()) c->Rotate(); }
+    else if (sidebar.IsButtonPressed("Rotate")) {
+        PushUndoState();
+        for (auto& c : workspaceComponents) if (c->GetIsSelected()) c->Rotate();
+    }
     else if (sidebar.IsButtonPressed("Duplicate")) DuplicateSelected();
     else if (sidebar.IsButtonPressed("Delete"))    DeleteSelected();
     else if (sidebar.IsButtonPressed("Clear All")) ClearWorkspace();
@@ -298,13 +442,16 @@ void Application::HandleSidebarActions() {
 void Application::Update() {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
 
-    // أزرار الشريط العلوي (إخفاء/إظهار القوائم والموجات + قفل تحريك الشاشة)
+    // أزرار التراجع والإعادة (Undo / Redo)
+    if (professionalUI.IsUndoClicked() || (IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Z))) { PerformUndo(); return; }
+    if (professionalUI.IsRedoClicked() || (IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Y))) { PerformRedo(); return; }
+
     if (professionalUI.IsSideToggleClicked())  showSidebar   = !showSidebar;
     if (professionalUI.IsPropToggleClicked())  showInspector = !showInspector;
     if (professionalUI.IsScopeToggleClicked()) showScopes    = !showScopes;
     if (professionalUI.IsPanToggleClicked()) {
         panLockMode = !panLockMode;
-        if (panLockMode) { isDrawingWire = false; wireStartPin = nullptr; currentWireWaypoints.clear(); isPressingComponent = isDraggingComponent = false; }
+        if (panLockMode) { isDrawingWire = false; wireStartPin = nullptr; currentWireWaypoints.clear(); holdingComponent = nullptr; isDraggingComponent = false; }
     }
 
     if (professionalUI.IsPresetsBtnClicked()) professionalUI.presetsOpen = !professionalUI.presetsOpen;
@@ -319,6 +466,15 @@ void Application::Update() {
     if (professionalUI.IsLangClicked(sw))  TextRenderer::isArabic   = !TextRenderer::isArabic;
     if (professionalUI.IsThemeClicked(sw)) TextRenderer::isDarkMode = !TextRenderer::isDarkMode;
 
+    // زر عائم لإلغاء رسم السلك بضغطة واحدة
+    if (isDrawingWire) {
+        Rectangle cancelBtn = {(float)(sw - 140) * 0.5f, 74.0f, 140.0f, 34.0f};
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), cancelBtn)) {
+            isDrawingWire = false; wireStartPin = nullptr; currentWireWaypoints.clear();
+            return;
+        }
+    }
+
     sidebar.Update(sh, showSidebar);
     HandleSidebarActions();
 
@@ -326,11 +482,10 @@ void Application::Update() {
     if (propertiesPanel.UpdateInteractive(selectedComponent, sw, sh, showSidebar, showInspector, showScopes) && circuitManager->IsPlaying()) rerun = true;
 
     bool inW = IsMouseInWorkspace();
-    // عند تفعيل panLockMode أو السحب على الفراغ: الكاميرا تتحرك بسلاسة بإصبع واحد
     wsCamera->Update(inW, panLockMode || isPanningEmpty);
 
     Vector2 mw = GetScreenToWorld2D(GetMousePosition(), wsCamera->GetCamera());
-    if (inW && !panLockMode) {
+    if (inW && !panLockMode && !isDraggingComponent) {
         for (auto& c : workspaceComponents) {
             bool psw = false; if (auto* s = dynamic_cast<Switch*>(c.get())) psw = s->isClosed;
             std::string prevVal = c->value;
@@ -348,7 +503,7 @@ void Application::Update() {
 
     bool ed = IsAnyComponentEditing();
     if (!ed) {
-        if (IsKeyPressed(KEY_R)) for (auto& c : workspaceComponents) if (c->GetIsSelected()) c->Rotate();
+        if (IsKeyPressed(KEY_R)) { PushUndoState(); for (auto& c : workspaceComponents) if (c->GetIsSelected()) c->Rotate(); }
         if (IsKeyPressed(KEY_DELETE)) DeleteSelected();
         if (IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_D)) DuplicateSelected();
     }
@@ -356,93 +511,113 @@ void Application::Update() {
         isDrawingWire = false; wireStartPin = nullptr; currentWireWaypoints.clear();
     }
 
-    // اكتشاف النقرة المزدوجة (Double-Tap) لإلغاء/حذف السلك باللمس (مثل الزر الأيمن)
+    // اكتشاف النقرة المزدوجة (Double-Tap) لإلغاء/حذف السلك
     bool isDoubleTap = false;
     if (inW && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         double now = GetTime(); Vector2 mp = GetMousePosition();
-        if ((now - lastTapTime) < 0.36 && std::hypot(mp.x - lastTapPos.x, mp.y - lastTapPos.y) < 44.0f) {
+        if ((now - lastTapTime) < 0.36 && std::hypot(mp.x - lastTapPos.x, mp.y - lastTapPos.y) < 46.0f) {
             isDoubleTap = true; lastTapTime = -10.0;
         } else { lastTapTime = now; lastTapPos = mp; }
     }
 
-    // اكتشاف الدبوس القريب بنطاق مريح للإصبع (22px)
-    Pin* hp = nullptr;
-    if (inW && !panLockMode) {
-        for (auto& c : workspaceComponents) {
-            for (auto& p : c->GetPins()) {
-                float dx = mw.x-p.worldPosition.x, dy = mw.y-p.worldPosition.y;
-                if (dx*dx+dy*dy < 484.0f) { hp = &p; break; }
-            }
-            if (hp) break;
-        }
-    }
+    // البحث عن أقرب دبوس بمغناطيس مريح للإصبع (30px)
+    Pin* hp = (inW && !panLockMode) ? FindClosestPin(mw, 30.0f) : nullptr;
 
-    // منطق اللمس والأسلاك والعناصر (معطل تماماً عند تفعيل قفل تحريك الشاشة panLockMode)
     if (inW && !panLockMode && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !ed && GetTouchPointCount() < 2) {
         if (isDrawingWire) {
             if (isDoubleTap) {
-                // نقرتين أثناء سحب السلك = إلغاء السلك فوراً (بديل الزر الأيمن)
                 isDrawingWire = false; wireStartPin = nullptr; currentWireWaypoints.clear();
             } else if (hp && hp != wireStartPin) {
+                PushUndoState();
                 Wire w(wireStartPos, hp->worldPosition);
                 w.connectedStartPin = wireStartPin; w.connectedEndPin = hp; w.waypoints = currentWireWaypoints;
                 wires.push_back(w); isDrawingWire = false; wireStartPin = nullptr; currentWireWaypoints.clear(); StopSimulation();
             } else if (!hp) {
                 Wire* hw = nullptr;
-                for (auto& w : wires) if (w.HitTest(mw, 14) && w.connectedStartPin && w.connectedStartPin != wireStartPin) { hw = &w; break; }
+                for (auto& w : wires) if (w.HitTest(mw, 15) && w.connectedStartPin && w.connectedStartPin != wireStartPin) { hw = &w; break; }
                 if (hw) {
+                    PushUndoState();
                     currentWireWaypoints.push_back(SnapToGrid(mw));
                     Wire w(wireStartPos, hw->connectedStartPin->worldPosition);
                     w.connectedStartPin = wireStartPin; w.connectedEndPin = hw->connectedStartPin; w.waypoints = currentWireWaypoints;
                     wires.push_back(w); isDrawingWire = false; wireStartPin = nullptr; currentWireWaypoints.clear(); StopSimulation();
-                } else currentWireWaypoints.push_back(SnapToGrid(mw));
-            }
-        } else if (hp) {
-            // نقرة واحدة على دبوس تبدأ سحب السلك
-            isDrawingWire = true; wireStartPin = hp; wireStartPos = hp->worldPosition; currentWireWaypoints.clear();
-        } else {
-            bool hc = false;
-            for (auto it = workspaceComponents.rbegin(); it != workspaceComponents.rend(); ++it) {
-                Vector2 p = (*it)->GetPosition(); float dx = mw.x-p.x, dy = mw.y-p.y;
-                if (dx*dx+dy*dy < 1600.0f) {
-                    if (!IsKeyDown(KEY_LEFT_CONTROL)) for (auto& o : workspaceComponents) o->SetIsSelected(false);
-                    (*it)->SetIsSelected(true); selectedComponent = it->get();
-                    isPressingComponent = true; isDraggingComponent = false; dragStartMouse = GetMousePosition(); hc = true; break;
+                } else {
+                    currentWireWaypoints.push_back(SnapToGrid(mw));
                 }
             }
-            if (hc) { for (auto& w : wires) w.isSelected = false; }
-            else {
+        } else if (hp) {
+            isDrawingWire = true; wireStartPin = hp; wireStartPos = hp->worldPosition; currentWireWaypoints.clear();
+        } else {
+            // فحص النقر على عنصر (ضغطة قصيرة للتحديد، ضغطة مطوّلة 0.26 ثانية للتحريك!)
+            Component* hitC = nullptr;
+            for (auto it = workspaceComponents.rbegin(); it != workspaceComponents.rend(); ++it) {
+                Vector2 p = (*it)->GetPosition(); float dx = mw.x-p.x, dy = mw.y-p.y;
+                if (dx*dx+dy*dy < 1600.0f) { hitC = it->get(); break; }
+            }
+            if (hitC) {
+                holdingComponent = hitC;
+                holdTimer = 0.0f;
+                isDraggingComponent = false;
+                pressScreenPos = GetMousePosition();
+                dragOffsetWorld = { hitC->GetPosition().x - mw.x, hitC->GetPosition().y - mw.y };
+                for (auto& w : wires) w.isSelected = false;
+            } else {
                 for (auto& c : workspaceComponents) c->SetIsSelected(false);
                 selectedComponent = nullptr; propertiesPanel.Clear();
                 int hitIdx = -1;
                 for (int i = 0; i < (int)wires.size(); ++i) {
-                    if (hitIdx < 0 && wires[i].HitTest(mw, 14)) { wires[i].isSelected = true; hitIdx = i; }
+                    if (hitIdx < 0 && wires[i].HitTest(mw, 15)) { wires[i].isSelected = true; hitIdx = i; }
                     else wires[i].isSelected = false;
                 }
                 if (hitIdx >= 0 && isDoubleTap) {
-                    // نقرتين على سلك موجود = حذف السلك فوراً!
+                    PushUndoState();
                     wires.erase(wires.begin() + hitIdx);
                     StopSimulation();
                 } else if (hitIdx < 0) {
-                    // لمس الفراغ يسمح بسحب الشاشة تلقائياً
                     isPanningEmpty = true;
                 }
             }
         }
     }
 
-    if (!panLockMode && isPressingComponent && IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !ed && !isDrawingWire && GetTouchPointCount() < 2) {
-        Vector2 cm = GetMousePosition();
-        if (std::hypot(cm.x-dragStartMouse.x, cm.y-dragStartMouse.y) > 7.0f) isDraggingComponent = true;
-        if (isDraggingComponent) {
-            Vector2 md = GetMouseDelta();
-            Vector2 dw = {md.x/wsCamera->GetCamera().zoom, md.y/wsCamera->GetCamera().zoom};
-            for (auto& c : workspaceComponents) if (c->GetIsSelected()) c->SetPosition({c->GetPosition().x+dw.x, c->GetPosition().y+dw.y});
+    // تحديث الضغطة المطوّلة وسحب العنصر بسلاسة 1:1 مع الإصبع (بلا قفزات!)
+    if (holdingComponent && IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !panLockMode && !ed && GetTouchPointCount() < 2) {
+        Vector2 curScreen = GetMousePosition();
+        if (!isDraggingComponent) {
+            if (std::hypot(curScreen.x - pressScreenPos.x, curScreen.y - pressScreenPos.y) > 18.0f) {
+                // سحب سريع قبل اكتمال الضغطة المطوّلة -> يتحول لتحريك الشاشة بسلاسة دون إفساد مكان العنصر!
+                holdingComponent = nullptr;
+                holdTimer = 0.0f;
+                isPanningEmpty = true;
+            } else {
+                holdTimer += GetFrameTime();
+                if (holdTimer >= LONG_PRESS_SEC) {
+                    PushUndoState();
+                    for (auto& o : workspaceComponents) o->SetIsSelected(false);
+                    holdingComponent->SetIsSelected(true);
+                    selectedComponent = holdingComponent;
+                    isDraggingComponent = true;
+                    dragOffsetWorld = { holdingComponent->GetPosition().x - mw.x, holdingComponent->GetPosition().y - mw.y };
+                }
+            }
+        } else {
+            holdingComponent->SetPosition({ mw.x + dragOffsetWorld.x, mw.y + dragOffsetWorld.y });
         }
     }
+
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) || GetTouchPointCount() >= 2) {
-        if (isDraggingComponent) for (auto& c : workspaceComponents) if (c->GetIsSelected()) c->SetPosition(SnapToGrid(c->GetPosition()));
-        isPressingComponent = isDraggingComponent = isPanningEmpty = false;
+        if (isDraggingComponent && holdingComponent) {
+            holdingComponent->SetPosition(SnapToGrid(holdingComponent->GetPosition()));
+        } else if (holdingComponent && !isDraggingComponent) {
+            // ضغطة قصيرة = تحديد العنصر فقط بدون تحريكه!
+            for (auto& o : workspaceComponents) o->SetIsSelected(false);
+            holdingComponent->SetIsSelected(true);
+            selectedComponent = holdingComponent;
+        }
+        holdingComponent = nullptr;
+        holdTimer = 0.0f;
+        isDraggingComponent = false;
+        isPanningEmpty = false;
     }
 
     if (rerun) RunSimulation(); else circuitManager->Update(GetFrameTime());
@@ -504,29 +679,51 @@ void Application::Render() {
         DrawWireJunctions();
         for (auto& c : workspaceComponents) { c->Draw(); c->DrawSimulationData(); }
 
+        // هالة بصرية أثناء الضغطة المطوّلة أو السحب الحر للعنصر
+        if (holdingComponent) {
+            Vector2 p = holdingComponent->GetPosition();
+            if (isDraggingComponent) {
+                DrawCircleV(p, 38.0f, Fade(GOLD, 0.18f));
+                DrawRing(p, 35.0f, 39.0f, 0.0f, 360.0f, 28, GOLD);
+            } else if (holdTimer > 0.04f) {
+                float ang = std::min(1.0f, holdTimer / LONG_PRESS_SEC) * 360.0f;
+                DrawRing(p, 28.0f, 34.0f, -90.0f, -90.0f + ang, 24, SKYBLUE);
+            }
+        }
+
         if (!panLockMode) {
-            Vector2 mw = GetScreenToWorld2D(GetMousePosition(), wsCamera->GetCamera()); Pin* hp = nullptr;
-            if (IsMouseInWorkspace()) for (auto& c : workspaceComponents) { for (auto& p : c->GetPins()) { float dx=mw.x-p.worldPosition.x, dy=mw.y-p.worldPosition.y; if (dx*dx+dy*dy<484.0f){ hp=&p; break; } } if (hp) break; }
+            Vector2 mw = GetScreenToWorld2D(GetMousePosition(), wsCamera->GetCamera());
+            Pin* hp = IsMouseInWorkspace() ? FindClosestPin(mw, 30.0f) : nullptr;
             if (isDrawingWire) {
-                DrawCircleV(wireStartPos, 6.0f, GREEN);
+                DrawCircleV(wireStartPos, 6.5f, GREEN);
                 Vector2 ep = hp ? hp->worldPosition : SnapToGrid(mw), last = wireStartPos;
-                for (const auto& wp : currentWireWaypoints) { Vector2 c={wp.x,last.y}; DrawLineEx(last,c,2.8f,ORANGE); DrawLineEx(c,wp,2.8f,ORANGE); last=wp; }
-                Vector2 fc={ep.x,last.y}; DrawLineEx(last,fc,2.8f,ORANGE); DrawLineEx(fc,ep,2.8f,ORANGE);
-                if (hp) DrawCircleV(hp->worldPosition, 7.5f, LIME);
-            } else if (hp) DrawCircleV(hp->worldPosition, 7.5f, Fade(LIME, 0.85f));
+                for (const auto& wp : currentWireWaypoints) { Vector2 c={wp.x,last.y}; DrawLineEx(last,c,3.0f,ORANGE); DrawLineEx(c,wp,3.0f,ORANGE); last=wp; }
+                Vector2 fc={ep.x,last.y}; DrawLineEx(last,fc,3.0f,ORANGE); DrawLineEx(fc,ep,3.0f,ORANGE);
+                if (hp) { DrawCircleV(hp->worldPosition, 11.0f, Fade(LIME, 0.35f)); DrawCircleV(hp->worldPosition, 6.0f, LIME); }
+            } else if (hp) {
+                DrawCircleV(hp->worldPosition, 10.0f, Fade(LIME, 0.3f));
+                DrawCircleV(hp->worldPosition, 5.5f, LIME);
+            }
         }
     wsCamera->End();
 
     sidebar.Draw(sh, showSidebar);
     propertiesPanel.DrawRightPanel(selectedComponent, sw, sh, showInspector);
     propertiesPanel.DrawDualScopeDock(sw, sh, showSidebar, showInspector, showScopes);
-    professionalUI.DrawTopBar(sw, circuitManager->IsPlaying(), showSidebar, showInspector, showScopes, panLockMode);
+    professionalUI.DrawTopBar(sw, circuitManager->IsPlaying(), showSidebar, showInspector, showScopes, panLockMode, !undoStack.empty(), !redoStack.empty());
     professionalUI.DrawBottomBar(sw, sh, (int)workspaceComponents.size(), (int)wires.size(), wsCamera->GetCamera().zoom, panLockMode);
     professionalUI.DrawPresetsDropdown(sw);
 
+    // زر عائم لإلغاء رسم السلك بضغطة واحدة على الهاتف
+    if (isDrawingWire) {
+        Rectangle cb = {(float)(sw - 140)*0.5f, 74.0f, 140.0f, 34.0f};
+        DrawRectangleRounded(cb, 0.3f, 6, Fade({200,50,58,255}, 0.94f));
+        TextRenderer::DrawCentered(TextRenderer::Tr("CancelWire"), cb, 14.5f, WHITE);
+    }
+
     if (errorTimer > 0.0f && !errorMessage.empty()) {
         float bw = TextRenderer::Measure(errorMessage, 15.0f) + 44.0f;
-        Rectangle toast = {(sw-bw)*0.5f, 74, bw, 40};
+        Rectangle toast = {(sw-bw)*0.5f, isDrawingWire ? 116.0f : 74.0f, bw, 40};
         DrawRectangleRounded(toast, 0.25f, 6, Fade({200,42,50,255}, 0.95f));
         TextRenderer::DrawCentered(errorMessage, toast, 15.0f, WHITE);
     }
