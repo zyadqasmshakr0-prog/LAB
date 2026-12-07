@@ -64,7 +64,7 @@ jobs:
           git clone --depth 1 --branch ngspice-43 https://github.com/ngspice/ngspice.git /tmp/ngspice
           cd /tmp/ngspice
           # Fix Clang/NDK 30 libc++ specialization error in cppduals (hicum2)
-          sed -i '/struct is_compound<duals::dual/d' src/include/cppduals/duals/dual
+          python3 -c 'p="src/include/cppduals/duals/dual"; s=open(p).read().replace("template <class T>\nstruct is_compound<duals::dual<T>> : true_type {};", ""); open(p,"w").write(s)'
           ./autogen.sh
           mkdir -p build_android && cd build_android
           export CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
@@ -118,12 +118,12 @@ jobs:
 
           ICON_ATTR=""
           RES_FLAG=""
-          if [ -f image.jpg ]; then
+          IMG=$(ls image.jpg Image.jpg image.JPG image.png 2>/dev/null | head -n 1); if [ -n "$IMG" ]; then
             for sz_dir in "48:mipmap-mdpi" "72:mipmap-hdpi" "96:mipmap-xhdpi" "144:mipmap-xxhdpi" "192:mipmap-xxxhdpi"; do
               SZ="${sz_dir%%:*}"
               DIR="${sz_dir##*:}"
               mkdir -p "/tmp/android_pkg/res/$DIR"
-              convert image.jpg -resize "${SZ}x${SZ}^" -gravity center -extent "${SZ}x${SZ}" "/tmp/android_pkg/res/$DIR/ic_launcher.png"
+              convert "$IMG" -resize "${SZ}x${SZ}^" -gravity center -extent "${SZ}x${SZ}" "/tmp/android_pkg/res/$DIR/ic_launcher.png"
             done
             "$BUILD_TOOLS/aapt2" compile --dir /tmp/android_pkg/res -o /tmp/res.zip
             RES_FLAG="-R /tmp/res.zip"
