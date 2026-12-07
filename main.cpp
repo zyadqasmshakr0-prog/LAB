@@ -1,10 +1,9 @@
 #include "Core/Application.h"
 
-int main()
+int main(int argc, char* argv[])
 {
-    Application app(1200,800,"SHST_GBT Simulator");
-
+    (void)argc; (void)argv;
+    Application app(1200, 800, "SHST_GBT Simulator");
     app.Run();
-
     return 0;
 }

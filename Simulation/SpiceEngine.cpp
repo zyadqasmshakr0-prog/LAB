@@ -1,4 +1,5 @@
 #include "SpiceEngine.h"
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -38,8 +39,6 @@ static int MySendData(pvecvaluesall vdata, int, int, void*) {
 
 static bool InitializeNgspice() {
     if (ngspiceInitialized) return true;
-    ngSpice_nospinit();
-    ngSpice_nospiceinit();
     if (ngSpice_Init(MySendChar, MySendStat, MyControlledExit, MySendData, MySendInitData, MyBGThreadRunning, nullptr) != 0) {
         AppendOutput("SHST ERROR: ngSpice_Init failed.\n");
         return false;
@@ -56,23 +55,31 @@ void SpiceEngine::Run(const std::string& netlist) {
     ngSpice_Command(const_cast<char*>("destroy all"));
     ngSpice_Command(const_cast<char*>("remcirc"));
 
-    // تمرير الدائرة مباشرة عبر الذاكرة (يعمل على Android و Windows بدون كتابة ملفات)
-    std::vector<std::string> lines;
+#if defined(PLATFORM_ANDROID)
+    std::vector<std::vector<char>> buffers;
     std::istringstream iss(netlist);
     std::string line;
     while (std::getline(iss, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        lines.push_back(line);
+        if (line.empty()) continue;
+        buffers.emplace_back(line.begin(), line.end());
+        buffers.back().push_back('\0');
     }
-    while (!lines.empty() && lines.back().empty()) lines.pop_back();
-    if (lines.empty() || lines.back() != ".end") lines.push_back(".end");
-
+    if (buffers.empty()) return;
     std::vector<char*> circ;
-    circ.reserve(lines.size() + 1);
-    for (auto& l : lines) circ.push_back(const_cast<char*>(l.c_str()));
+    circ.reserve(buffers.size() + 1);
+    for (auto& b : buffers) circ.push_back(b.data());
     circ.push_back(nullptr);
-
     if (ngSpice_Circ(circ.data()) != 0) { AppendOutput("SHST ERROR: ngSpice_Circ failed.\n"); return; }
+#else
+    {
+        std::ofstream f("circuit.cir", std::ios::out | std::ios::trunc);
+        if (!f.is_open()) { AppendOutput("SHST ERROR: Could not write circuit.cir\n"); return; }
+        f << netlist;
+    }
+    if (ngSpice_Command(const_cast<char*>("source circuit.cir")) != 0) { AppendOutput("SHST ERROR: source failed.\n"); return; }
+#endif
+
     if (ngSpice_Command(const_cast<char*>("run")) != 0) { AppendOutput("SHST ERROR: run failed.\n"); return; }
 }
 
