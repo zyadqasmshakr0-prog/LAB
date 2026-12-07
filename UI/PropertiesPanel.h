@@ -4,31 +4,22 @@
 #include <string>
 #include <vector>
 
-struct ScopeTrace {
-    std::string label;
-    Color color;
-    std::vector<float> samples;
-};
+struct ScopeTrace { std::string label; Color color; std::vector<float> samples; };
 
 class PropertiesPanel {
 public:
-    bool useNodeRef = true;
-    bool triggerOn  = true;
-    bool autoScale  = true;
-    int  vDivIdx    = 4;
-    int  tDivIdx    = 4;
-    int  scopeSizeMode = 1; // 0 = Hide (38px), 1 = Big (240px), 2 = Extra Large (380px)
+    bool useNodeRef = true, triggerOn = true, autoScale = true;
+    int  vDivIdx = 4, tDivIdx = 4;
+    int  scopeSizeMode = 1; // 1 = Big (225px), 2 = Extra Large (350px)
 
     PropertiesPanel() = default;
-    int  GetScopeHeight() const { return (scopeSizeMode==0)?38 : ((scopeSizeMode==2)?380:240); }
-    bool UpdateInteractive(Component* comp, int sw, int sh);
-    void SetDualScopes(const std::vector<ScopeTrace>& compTraces, const std::vector<ScopeTrace>& circTraces,
-                       const std::vector<float>& tMs, float progress);
+    int  GetScopeHeight(bool showScopes) const { return !showScopes ? 0 : ((scopeSizeMode==2)?350:225); }
+    bool UpdateInteractive(Component* comp, int sw, int sh, bool showSide, bool showProp, bool showScopes);
+    void SetDualScopes(const std::vector<ScopeTrace>& compT, const std::vector<ScopeTrace>& circT, const std::vector<float>& tMs, float p);
     void Clear();
-    void DrawRightPanel(Component* comp, int sw, int sh);
-    void DrawDualScopeDock(int sw, int sh);
+    void DrawRightPanel(Component* comp, int sw, int sh, bool showProp);
+    void DrawDualScopeDock(int sw, int sh, bool showSide, bool showProp, bool showScopes);
     bool IsEditingText() const { return activeField >= 0; }
-    bool IsMouseOver(int sw, int sh) const;
 
 private:
     int activeField = -1;

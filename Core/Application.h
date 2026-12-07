@@ -24,8 +24,16 @@ private:
     std::vector<Wire> wires;
     int nextComponentNumber = 1;
     Component* selectedComponent = nullptr;
-    bool isPressingComponent = false, isDraggingComponent = false, isDrawingWire = false;
+
+    // أزرار التحكم بالواجهات واللمس
+    bool showSidebar = true;
+    bool showInspector = true;
+    bool showScopes = true;
+    bool panLockMode = false; // عند التفعيل: يمنع تحريك العناصر ويجعل اللمس يحرك الشاشة فقط
+
+    bool isPressingComponent = false, isDraggingComponent = false, isPanningEmpty = false, isDrawingWire = false;
     Vector2 dragStartMouse = {0,0}, wireStartPos = {0,0};
+    double lastTapTime = -10.0; Vector2 lastTapPos = {0,0};
     Pin* wireStartPin = nullptr;
     std::vector<Vector2> currentWireWaypoints;
     std::string errorMessage; float errorTimer = 0.0f;

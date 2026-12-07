@@ -15,7 +15,7 @@ jobs:
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf automake libtool bison flex pkg-config patchelf curl unzip zip fonts-dejavu-core
+          sudo apt-get install -y autoconf automake libtool bison flex pkg-config patchelf curl unzip zip imagemagick
 
       - name: Locate Android SDK & NDK
         run: |
@@ -28,7 +28,6 @@ jobs:
           echo "BUILD_TOOLS=$BT" >> $GITHUB_ENV
           echo "PLATFORM_JAR=$PLAT" >> $GITHUB_ENV
           echo "TOOLCHAIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64" >> $GITHUB_ENV
-          echo "Using NDK=$NDK | BuildTools=$BT"
 
       - name: Cross-Compile Raylib 5.0 for Android ARM64
         run: |
@@ -64,7 +63,8 @@ jobs:
 
           git clone --depth 1 --branch ngspice-43 https://github.com/ngspice/ngspice.git /tmp/ngspice
           cd /tmp/ngspice
-          python3 -c "import re; p='src/include/cppduals/duals/dual'; s=open(p).read(); s=re.sub(r'template\s*<[^>]+>\s*struct\s+is_compound[^;]+;', '// fixed for libc++ 21', s); open(p,'w').write(s)"
+          # Fix Clang/NDK 30 libc++ specialization error in cppduals (hicum2)
+          sed -i '/struct is_compound<duals::dual/d' src/include/cppduals/duals/dual
           ./autogen.sh
           mkdir -p build_android && cd build_android
           export CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
@@ -77,18 +77,15 @@ jobs:
             --without-x --without-editline \
             ac_cv_func_malloc_0_nonnull=yes ac_cv_func_realloc_0_nonnull=yes \
             CFLAGS="-O2 -fPIC -include /tmp/android_compat.h -Wno-error -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-function-pointer-types" \
-            CXXFLAGS="-O2 -fPIC -Wno-error -Wno-invalid-specialization -Wno-deprecated-declarations" LDFLAGS="-lm -llog -ldl -static-libstdc++"
+            CXXFLAGS="-O2 -fPIC -Wno-error -Wno-invalid-specialization" \
+            LDFLAGS="-lm -llog -ldl"
 
-          # Android Bionic includes pthreads in libc (no separate libpthread), enable it explicitly
           printf '\n#ifndef HAVE_LIBPTHREAD\n#define HAVE_LIBPTHREAD 1\n#endif\n#ifndef HAVE_PTHREAD_H\n#define HAVE_PTHREAD_H 1\n#endif\n' >> src/include/ngspice/config.h
-
           make -j$(nproc)
           mkdir -p /tmp/apk_stage/lib/arm64-v8a
           NGSO=$(find src/.libs -name "libngspice.so*" -type f | head -n 1)
-          echo "Found ngspice shared lib: $NGSO"
           cp "$NGSO" /tmp/apk_stage/lib/arm64-v8a/libngspice.so
           patchelf --set-soname libngspice.so /tmp/apk_stage/lib/arm64-v8a/libngspice.so
-          cp "$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" /tmp/apk_stage/lib/arm64-v8a/ || true
 
       - name: Compile SHST_GBT C++ App into libmain.so
         run: |
@@ -114,30 +111,44 @@ jobs:
             -Wl,--export-dynamic -Wl,-u,ANativeActivity_onCreate \
             -o /tmp/apk_stage/lib/arm64-v8a/libmain.so
 
-      - name: Package & Sign Android APK
+      - name: Package & Sign Android APK with App Icon (image.jpg)
         run: |
-          mkdir -p /tmp/android_pkg/src/com/shstgbt/lab /tmp/android_pkg/res/values /tmp/android_pkg/assets
-          if [ -f assets/font.ttf ]; then cp assets/font.ttf /tmp/android_pkg/assets/font.ttf; elif [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /tmp/android_pkg/assets/font.ttf; fi
+          mkdir -p /tmp/android_pkg/src/com/shstgbt/lab /tmp/android_pkg/res /tmp/android_pkg/assets
+          if [ -f assets/font.ttf ]; then cp assets/font.ttf /tmp/android_pkg/assets/font.ttf; fi
+
+          ICON_ATTR=""
+          RES_FLAG=""
+          if [ -f image.jpg ]; then
+            for sz_dir in "48:mipmap-mdpi" "72:mipmap-hdpi" "96:mipmap-xhdpi" "144:mipmap-xxhdpi" "192:mipmap-xxxhdpi"; do
+              SZ="${sz_dir%%:*}"
+              DIR="${sz_dir##*:}"
+              mkdir -p "/tmp/android_pkg/res/$DIR"
+              convert image.jpg -resize "${SZ}x${SZ}^" -gravity center -extent "${SZ}x${SZ}" "/tmp/android_pkg/res/$DIR/ic_launcher.png"
+            done
+            "$BUILD_TOOLS/aapt2" compile --dir /tmp/android_pkg/res -o /tmp/res.zip
+            RES_FLAG="-R /tmp/res.zip"
+            ICON_ATTR='android:icon="@mipmap/ic_launcher"'
+          fi
 
           cat << 'EOF' > /tmp/android_pkg/src/com/shstgbt/lab/NativeLoader.java
           package com.shstgbt.lab;
           public class NativeLoader extends android.app.NativeActivity {
               static {
-                  try { System.loadLibrary("c++_shared"); } catch (Throwable ignored) {} System.loadLibrary("ngspice");
+                  System.loadLibrary("ngspice");
                   System.loadLibrary("main");
               }
           }
           EOF
 
-          cat << 'EOF' > /tmp/android_pkg/AndroidManifest.xml
+          cat << EOF > /tmp/android_pkg/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.shstgbt.lab"
-              android:versionCode="1"
-              android:versionName="1.0">
+              android:versionCode="2"
+              android:versionName="2.0">
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="33" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
-              <application android:label="SHST GBT Lab" android:hasCode="true" android:extractNativeLibs="true">
+              <application android:label="SHST GBT Lab" $ICON_ATTR android:hasCode="true" android:extractNativeLibs="true">
                   <activity android:name="com.shstgbt.lab.NativeLoader"
                       android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
                       android:screenOrientation="landscape"
@@ -159,7 +170,7 @@ jobs:
 
           "$BUILD_TOOLS/aapt2" link -o /tmp/unaligned.apk \
             --manifest /tmp/android_pkg/AndroidManifest.xml \
-            -A /tmp/android_pkg/assets -I "$PLATFORM_JAR"
+            $RES_FLAG -A /tmp/android_pkg/assets -I "$PLATFORM_JAR"
           (cd /tmp/apk_stage && zip -r -0 /tmp/unaligned.apk lib && zip -r /tmp/unaligned.apk classes.dex)
 
           "$BUILD_TOOLS/zipalign" -f -p 4 /tmp/unaligned.apk /tmp/aligned.apk
