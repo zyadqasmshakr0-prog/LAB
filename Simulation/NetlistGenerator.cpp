@@ -8,7 +8,7 @@ std::string NetlistGenerator::Generate(
     std::stringstream net;
 
     net << "* SHST_GBT Professional SPICE Netlist (Discrete Core)\n";
-    net << ".options rshunt=1e12 gmin=1e-12 reltol=0.005 abstol=1e-9\n\n";
+    net << ".options gmin=1e-12 reltol=0.005 abstol=1e-9\n\n";
 
     net << "* === DISCRETE DEVICE MODELS ===\n";
     net << ".model DMOD D(IS=2.52n RS=0.568 N=1.752 BV=100 IBV=100u)\n";
