@@ -15,7 +15,7 @@ jobs:
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf automake libtool bison flex pkg-config patchelf curl unzip zip
+          sudo apt-get install -y autoconf automake libtool bison flex pkg-config patchelf curl unzip zip fonts-dejavu-core
 
       - name: Locate Android SDK & NDK
         run: |
@@ -64,6 +64,7 @@ jobs:
 
           git clone --depth 1 --branch ngspice-43 https://github.com/ngspice/ngspice.git /tmp/ngspice
           cd /tmp/ngspice
+          python3 -c "import re; p='src/include/cppduals/duals/dual'; s=open(p).read(); s=re.sub(r'template\s*<[^>]+>\s*struct\s+is_compound[^;]+;', '// fixed for libc++ 21', s); open(p,'w').write(s)"
           ./autogen.sh
           mkdir -p build_android && cd build_android
           export CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
@@ -76,7 +77,7 @@ jobs:
             --without-x --without-editline \
             ac_cv_func_malloc_0_nonnull=yes ac_cv_func_realloc_0_nonnull=yes \
             CFLAGS="-O2 -fPIC -include /tmp/android_compat.h -Wno-error -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-function-pointer-types" \
-            LDFLAGS="-lm -llog -ldl"
+            CXXFLAGS="-O2 -fPIC -Wno-error -Wno-invalid-specialization -Wno-deprecated-declarations" LDFLAGS="-lm -llog -ldl -static-libstdc++"
 
           # Android Bionic includes pthreads in libc (no separate libpthread), enable it explicitly
           printf '\n#ifndef HAVE_LIBPTHREAD\n#define HAVE_LIBPTHREAD 1\n#endif\n#ifndef HAVE_PTHREAD_H\n#define HAVE_PTHREAD_H 1\n#endif\n' >> src/include/ngspice/config.h
@@ -87,6 +88,7 @@ jobs:
           echo "Found ngspice shared lib: $NGSO"
           cp "$NGSO" /tmp/apk_stage/lib/arm64-v8a/libngspice.so
           patchelf --set-soname libngspice.so /tmp/apk_stage/lib/arm64-v8a/libngspice.so
+          cp "$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" /tmp/apk_stage/lib/arm64-v8a/ || true
 
       - name: Compile SHST_GBT C++ App into libmain.so
         run: |
@@ -115,13 +117,13 @@ jobs:
       - name: Package & Sign Android APK
         run: |
           mkdir -p /tmp/android_pkg/src/com/shstgbt/lab /tmp/android_pkg/res/values /tmp/android_pkg/assets
-          if [ -f assets/font.ttf ]; then cp assets/font.ttf /tmp/android_pkg/assets/font.ttf; fi
+          if [ -f assets/font.ttf ]; then cp assets/font.ttf /tmp/android_pkg/assets/font.ttf; elif [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /tmp/android_pkg/assets/font.ttf; fi
 
           cat << 'EOF' > /tmp/android_pkg/src/com/shstgbt/lab/NativeLoader.java
           package com.shstgbt.lab;
           public class NativeLoader extends android.app.NativeActivity {
               static {
-                  System.loadLibrary("ngspice");
+                  try { System.loadLibrary("c++_shared"); } catch (Throwable ignored) {} System.loadLibrary("ngspice");
                   System.loadLibrary("main");
               }
           }
