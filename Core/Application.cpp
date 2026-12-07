@@ -27,11 +27,12 @@ Application::Application(int w, int h, const char* t) : windowWidth(w), windowHe
 Application::~Application() { TextRenderer::Shutdown(); delete circuitManager; delete wsCamera; CloseWindow(); }
 
 void Application::Init() {
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
-#if defined(PLATFORM_ANDROID)
+    #if defined(PLATFORM_ANDROID)
+    SetConfigFlags(0);
     InitWindow(0, 0, windowTitle);
     showScopes = false; // مساحة عمل أكبر افتراضياً على الهاتف، وتُفتح بضغطة على (الموجات)
 #else
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(1100, 680, windowTitle);
     MaximizeWindow();
     if (FileExists("image.jpg")) { Image ic = LoadImage("image.jpg"); SetWindowIcon(ic); UnloadImage(ic); }
