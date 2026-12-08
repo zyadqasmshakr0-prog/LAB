@@ -23,7 +23,11 @@
 #include <cmath>
 #include <map>
 
-static const float LONG_PRESS_SEC = 0.26f;
+static const float LONG_PRESS_SEC    = 0.26f;
+static const float GRID_STEP         = 20.0f;
+static const float MIN_COMP_DIST     = 60.0f; // أقل مسافة بين عنصرين = 3 مربعات شبكة (3 * 20px)
+static const float PIN_TOUCH_RADIUS  = 8.0f;  // لمس دقيق فوق طرف السلك مباشرة (< 1mm)
+static const float COMP_TOUCH_RADIUS = 28.0f; // دائرة لمس كبيرة ومريحة للعنصر (~4mm) بدون تداخل (28+28 < 60)
 
 Application::Application(int w, int h, const char* t) : windowWidth(w), windowHeight(h), windowTitle(t) {}
 Application::~Application() { TextRenderer::Shutdown(); delete circuitManager; delete wsCamera; CloseWindow(); }
@@ -177,6 +181,56 @@ void Application::PerformRedo() {
     RestoreSnapshot(nxt);
 }
 
+bool Application::IsPositionClear(Vector2 pos, const Component* ignore) const {
+    for (const auto& c : workspaceComponents) {
+        if (c.get() == ignore) continue;
+        Vector2 op = c->GetPosition();
+        if (std::hypot(pos.x - op.x, pos.y - op.y) < (MIN_COMP_DIST - 0.5f)) return false;
+    }
+    return true;
+}
+
+Vector2 Application::ClampToMinSpacing(Vector2 desired, const Component* ignore) const {
+    Vector2 p = desired;
+    for (int iter = 0; iter < 5; ++iter) {
+        for (const auto& c : workspaceComponents) {
+            if (c.get() == ignore) continue;
+            Vector2 op = c->GetPosition();
+            float dx = p.x - op.x, dy = p.y - op.y;
+            float d = std::hypot(dx, dy);
+            if (d < MIN_COMP_DIST) {
+                if (d < 0.001f) { dx = 1.0f; dy = 0.0f; d = 1.0f; }
+                p.x = op.x + (dx / d) * MIN_COMP_DIST;
+                p.y = op.y + (dy / d) * MIN_COMP_DIST;
+            }
+        }
+    }
+    return p;
+}
+
+Vector2 Application::FindNearestFreeGridPos(Vector2 desired, const Component* ignore) const {
+    Vector2 base = SnapToGrid(desired, GRID_STEP);
+    if (IsPositionClear(base, ignore)) return base;
+
+    Vector2 best = base;
+    float bestD = 1e9f;
+    for (int r = 1; r <= 18; ++r) {
+        bool foundInRing = false;
+        for (int gx = -r; gx <= r; ++gx) {
+            for (int gy = -r; gy <= r; ++gy) {
+                if (std::abs(gx) != r && std::abs(gy) != r) continue;
+                Vector2 cand = { base.x + gx * GRID_STEP, base.y + gy * GRID_STEP };
+                if (IsPositionClear(cand, ignore)) {
+                    float d = std::hypot(cand.x - desired.x, cand.y - desired.y);
+                    if (d < bestD) { bestD = d; best = cand; foundInRing = true; }
+                }
+            }
+        }
+        if (foundInRing) return best;
+    }
+    return best;
+}
+
 Pin* Application::FindClosestPin(Vector2 mw, float maxDist) const {
     Pin* best = nullptr;
     float bestD2 = maxDist * maxDist;
@@ -223,7 +277,7 @@ void Application::FitCircuitToScreen() {
 void Application::DuplicateSelected() {
     if (!selectedComponent) return;
     PushUndoState();
-    Vector2 pos = SnapToGrid({selectedComponent->GetPosition().x+40, selectedComponent->GetPosition().y+40});
+    Vector2 pos = FindNearestFreeGridPos({selectedComponent->GetPosition().x+60, selectedComponent->GetPosition().y+60}, nullptr);
     std::string n = std::to_string(nextComponentNumber++), t = selectedComponent->type, v = selectedComponent->value;
     std::unique_ptr<Component> cp;
     if (t=="Resistor") cp=std::make_unique<Resistor>(pos,"R"+n,v);
@@ -394,8 +448,7 @@ void Application::LoadPresetCircuit(int idx) {
 void Application::HandleSidebarActions() {
     int leftW = showSidebar ? 265 : 0, rightW = showInspector ? 350 : 0, scopeH = propertiesPanel.GetScopeHeight(showScopes);
     Vector2 vc = {leftW + (GetScreenWidth()-leftW-rightW)*0.5f, 64.0f + (GetScreenHeight()-98.0f-scopeH)*0.5f};
-    Vector2 sp = SnapToGrid(GetScreenToWorld2D(vc, wsCamera->GetCamera()));
-    sp.x += (nextComponentNumber%5)*20.0f; sp.y += (nextComponentNumber%5)*20.0f;
+    Vector2 sp = FindNearestFreeGridPos(GetScreenToWorld2D(vc, wsCamera->GetCamera()), nullptr);
     auto addC = [&](std::unique_ptr<Component> c){
         PushUndoState();
         for (auto& o : workspaceComponents) o->SetIsSelected(false);
@@ -521,7 +574,7 @@ void Application::Update() {
     }
 
     // البحث عن أقرب دبوس بمغناطيس مريح للإصبع (30px)
-    Pin* hp = (inW && !panLockMode) ? FindClosestPin(mw, 30.0f) : nullptr;
+    Pin* hp = (inW && !panLockMode) ? FindClosestPin(mw, PIN_TOUCH_RADIUS) : nullptr;
 
     if (inW && !panLockMode && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !ed && GetTouchPointCount() < 2) {
         if (isDrawingWire) {
@@ -550,9 +603,12 @@ void Application::Update() {
         } else {
             // فحص النقر على عنصر (ضغطة قصيرة للتحديد، ضغطة مطوّلة 0.26 ثانية للتحريك!)
             Component* hitC = nullptr;
+            float bestCompD2 = COMP_TOUCH_RADIUS * COMP_TOUCH_RADIUS;
             for (auto it = workspaceComponents.rbegin(); it != workspaceComponents.rend(); ++it) {
                 Vector2 p = (*it)->GetPosition(); float dx = mw.x-p.x, dy = mw.y-p.y;
-                if (dx*dx+dy*dy < 1600.0f) { hitC = it->get(); break; }
+                float d2 = dx*dx + dy*dy;
+                if (d2 < bestCompD2) { bestCompD2 = d2; hitC = it->get(); }
+            }
             }
             if (hitC) {
                 holdingComponent = hitC;
@@ -601,13 +657,13 @@ void Application::Update() {
                 }
             }
         } else {
-            holdingComponent->SetPosition({ mw.x + dragOffsetWorld.x, mw.y + dragOffsetWorld.y });
+            holdingComponent->SetPosition(ClampToMinSpacing({ mw.x + dragOffsetWorld.x, mw.y + dragOffsetWorld.y }, holdingComponent));
         }
     }
 
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) || GetTouchPointCount() >= 2) {
         if (isDraggingComponent && holdingComponent) {
-            holdingComponent->SetPosition(SnapToGrid(holdingComponent->GetPosition()));
+            holdingComponent->SetPosition(FindNearestFreeGridPos(holdingComponent->GetPosition(), holdingComponent));
         } else if (holdingComponent && !isDraggingComponent) {
             // ضغطة قصيرة = تحديد العنصر فقط بدون تحريكه!
             for (auto& o : workspaceComponents) o->SetIsSelected(false);
@@ -680,29 +736,39 @@ void Application::Render() {
         for (auto& c : workspaceComponents) { c->Draw(); c->DrawSimulationData(); }
 
         // هالة بصرية أثناء الضغطة المطوّلة أو السحب الحر للعنصر
+        if (selectedComponent && !isDraggingComponent) {
+            DrawCircleLinesV(selectedComponent->GetPosition(), COMP_TOUCH_RADIUS, Fade(th.accent, 0.35f));
+        }
         if (holdingComponent) {
             Vector2 p = holdingComponent->GetPosition();
             if (isDraggingComponent) {
-                DrawCircleV(p, 38.0f, Fade(GOLD, 0.18f));
-                DrawRing(p, 35.0f, 39.0f, 0.0f, 360.0f, 28, GOLD);
+                DrawCircleV(p, COMP_TOUCH_RADIUS, Fade(GOLD, 0.16f));
+                DrawRing(p, COMP_TOUCH_RADIUS - 2.0f, COMP_TOUCH_RADIUS + 2.0f, 0.0f, 360.0f, 32, GOLD);
+                // إظهار حدود الـ 3 مربعات (60px) حول أي عنصر قريب
+                for (const auto& other : workspaceComponents) {
+                    if (other.get() == holdingComponent) continue;
+                    Vector2 op = other->GetPosition();
+                    if (std::hypot(p.x - op.x, p.y - op.y) < MIN_COMP_DIST + 14.0f) {
+                        DrawRing(op, MIN_COMP_DIST - 1.5f, MIN_COMP_DIST + 1.0f, 0.0f, 360.0f, 36, Fade(RED, 0.45f));
+                    }
+                }
             } else if (holdTimer > 0.04f) {
                 float ang = std::min(1.0f, holdTimer / LONG_PRESS_SEC) * 360.0f;
-                DrawRing(p, 28.0f, 34.0f, -90.0f, -90.0f + ang, 24, SKYBLUE);
+                DrawRing(p, COMP_TOUCH_RADIUS - 3.0f, COMP_TOUCH_RADIUS + 2.0f, -90.0f, -90.0f + ang, 28, SKYBLUE);
             }
         }
 
         if (!panLockMode) {
             Vector2 mw = GetScreenToWorld2D(GetMousePosition(), wsCamera->GetCamera());
-            Pin* hp = IsMouseInWorkspace() ? FindClosestPin(mw, 30.0f) : nullptr;
+            Pin* hp = IsMouseInWorkspace() ? FindClosestPin(mw, PIN_TOUCH_RADIUS) : nullptr;
             if (isDrawingWire) {
                 DrawCircleV(wireStartPos, 6.5f, GREEN);
                 Vector2 ep = hp ? hp->worldPosition : SnapToGrid(mw), last = wireStartPos;
                 for (const auto& wp : currentWireWaypoints) { Vector2 c={wp.x,last.y}; DrawLineEx(last,c,3.0f,ORANGE); DrawLineEx(c,wp,3.0f,ORANGE); last=wp; }
                 Vector2 fc={ep.x,last.y}; DrawLineEx(last,fc,3.0f,ORANGE); DrawLineEx(fc,ep,3.0f,ORANGE);
-                if (hp) { DrawCircleV(hp->worldPosition, 11.0f, Fade(LIME, 0.35f)); DrawCircleV(hp->worldPosition, 6.0f, LIME); }
+                if (hp) { DrawCircleV(hp->worldPosition, 8.0f, Fade(LIME, 0.40f)); DrawCircleV(hp->worldPosition, 4.5f, LIME); }
             } else if (hp) {
-                DrawCircleV(hp->worldPosition, 10.0f, Fade(LIME, 0.3f));
-                DrawCircleV(hp->worldPosition, 5.5f, LIME);
+                DrawCircleV(hp->worldPosition, 7.5f, Fade(LIME, 0.35f)); DrawCircleV(hp->worldPosition, 4.5f, LIME);
             }
         }
     wsCamera->End();

@@ -71,6 +71,9 @@ private:
     void FitCircuitToScreen();
     void DrawWorkspaceGrid() const; void DrawWireJunctions() const;
     Pin* FindClosestPin(Vector2 mw, float maxDist) const;
+    bool IsPositionClear(Vector2 pos, const Component* ignore) const;
+    Vector2 ClampToMinSpacing(Vector2 desired, const Component* ignore) const;
+    Vector2 FindNearestFreeGridPos(Vector2 desired, const Component* ignore) const;
     bool IsAnyComponentEditing() const; bool IsMouseInWorkspace() const;
     static Vector2 SnapToGrid(Vector2 p, float g = 20.0f);
 };
