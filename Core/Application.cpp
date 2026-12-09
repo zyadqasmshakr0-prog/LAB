@@ -31,7 +31,7 @@ static const float PIN_TOUCH_RADIUS  = 8.0f;  // <1mm direct touch on pin
 static const float COMP_TOUCH_RADIUS = 28.0f; // ~4mm circular touch zone (28+28 < 60)
 
 Application::Application(int w, int h, const char* t) : windowWidth(w), windowHeight(h), windowTitle(t) {}
-Application::~Application() { TextRenderer::Shutdown(); delete circuitManager; delete wsCamera; CloseWindow(); }
+Application::~Application() { if (!workspaceComponents.empty()) ProjectManager::SaveSnapshotToFile("LastSession", CaptureSnapshot()); TextRenderer::Shutdown(); delete circuitManager; delete wsCamera; CloseWindow(); }
 
 void Application::Init() {
 #if defined(PLATFORM_ANDROID)
@@ -488,7 +488,33 @@ void Application::HandleSidebarActions() {
 void Application::Update() {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
     if (TouchKeyboard::justCommitted) { TouchKeyboard::justCommitted = false; if (circuitManager->IsPlaying()) RunSimulation(); }
-    if (TouchKeyboard::Update(sw, sh)) { circuitManager->Update(GetFrameTime()); return; }
+        if (TouchKeyboard::Update(sw, sh)) { circuitManager->Update(GetFrameTime()); return; }
+    if (projectManager.Update(sw, sh)) {
+        if (projectManager.requestSave) {
+            projectManager.requestSave = false;
+            if (ProjectManager::SaveSnapshotToFile(projectManager.saveNameInput, CaptureSnapshot())) {
+                projectManager.statusBanner = TextRenderer::Tr("SavedOK");
+                projectManager.statusTimer = 2.5f;
+                projectManager.RefreshList();
+            }
+        }
+        if (!projectManager.requestLoadName.empty()) {
+            CircuitSnapshot loaded;
+            if (ProjectManager::LoadSnapshotFromFile(projectManager.requestLoadName, loaded)) {
+                PushUndoState();
+                RestoreSnapshot(loaded);
+                FitCircuitToScreen();
+            }
+            projectManager.requestLoadName.clear();
+        }
+        circuitManager->Update(GetFrameTime());
+        return;
+    }
+    if (professionalUI.IsProjectsBtnClicked() || (IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_S))) {
+        professionalUI.presetsOpen = false;
+        projectManager.Open();
+        return;
+    }
     if (professionalUI.IsUndoClicked() || (IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Z))) { PerformUndo(); return; }
     if (professionalUI.IsRedoClicked() || (IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Y))) { PerformRedo(); return; }
 
@@ -774,6 +800,7 @@ void Application::Render() {
         DrawRectangleRounded(toast, 0.25f, 6, Fade({200,42,50,255}, 0.95f));
         TextRenderer::DrawCentered(errorMessage, toast, 15.0f, WHITE);
     }
+    projectManager.Draw(sw, sh);
     TouchKeyboard::Draw(sw, sh);
     EndDrawing();
 }

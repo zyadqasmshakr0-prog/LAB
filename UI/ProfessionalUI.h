@@ -14,6 +14,7 @@ public:
     bool IsScopeToggleClicked() const;
     bool IsPanToggleClicked() const;
     bool IsPresetsBtnClicked() const;
+    bool IsProjectsBtnClicked() const;
     int  GetClickedPresetIndex() const;
     bool IsMouseOverDropdown() const;
     bool IsRunClicked(int sw) const;
@@ -21,16 +22,17 @@ public:
     bool IsLangClicked(int sw) const;
     bool IsThemeClicked(int sw) const;
 private:
-    Rectangle RUndo()  const { return { 66, 11,  42, 42}; }
-    Rectangle RRedo()  const { return {112, 11,  42, 42}; }
-    Rectangle RSide()  const { return {160, 11,  78, 42}; }
-    Rectangle RProp()  const { return {242, 11,  78, 42}; }
-    Rectangle RScope() const { return {324, 11,  78, 42}; }
-    Rectangle RPan()   const { return {406, 11, 112, 42}; }
-    Rectangle RPres()  const { return {522, 11, 116, 42}; }
-    Rectangle RDrop()  const { return {522, 58, 280, 266}; }
-    Rectangle RRun(int sw)   const { return {(float)sw-104, 11, 94, 42}; }
-    Rectangle RFit(int sw)   const { return {(float)sw-178, 11, 68, 42}; }
-    Rectangle RLang(int sw)  const { return {(float)sw-236, 11, 52, 42}; }
-    Rectangle RTheme(int sw) const { return {(float)sw-304, 11, 62, 42}; }
+    Rectangle RUndo()  const { return { 58, 11,  38, 42}; }
+    Rectangle RRedo()  const { return {100, 11,  38, 42}; }
+    Rectangle RSide()  const { return {144, 11,  72, 42}; }
+    Rectangle RProp()  const { return {220, 11,  72, 42}; }
+    Rectangle RScope() const { return {296, 11,  72, 42}; }
+    Rectangle RPan()   const { return {372, 11, 102, 42}; }
+    Rectangle RPres()  const { return {478, 11, 104, 42}; }
+    Rectangle RProj()  const { return {586, 11,  86, 42}; }
+    Rectangle RDrop()  const { return {478, 58, 280, 266}; }
+    Rectangle RRun(int sw)   const { return {(float)sw-102, 11, 92, 42}; }
+    Rectangle RFit(int sw)   const { return {(float)sw-172, 11, 64, 42}; }
+    Rectangle RLang(int sw)  const { return {(float)sw-226, 11, 48, 42}; }
+    Rectangle RTheme(int sw) const { return {(float)sw-290, 11, 58, 42}; }
 };
