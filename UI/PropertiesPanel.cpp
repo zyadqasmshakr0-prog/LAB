@@ -1,4 +1,5 @@
 #include "PropertiesPanel.h"
+#include "TouchKeyboard.h"
 #include "../Graphics/TextRenderer.h"
 #include "../Components/Battery.h"
 #include "../Components/ACSource.h"
@@ -8,6 +9,7 @@
 #include "../Components/Transformer.h"
 #include "../Components/Switch.h"
 #include "../Components/LED.h"
+#include "../Components/Fuse.h"
 #include "../Components/ExtraComponents.h"
 #include <algorithm>
 #include <cmath>
@@ -103,7 +105,7 @@ bool PropertiesPanel::UpdateInteractive(Component* comp, int sw, int sh, bool sh
         int clicked = -1;
         for (int i = 0; i < (int)fields.size(); ++i)
             if (CheckCollisionPointRec(m, {x, y + i*54.0f + 19.0f, iw, 30.0f})) { clicked = i; break; }
-        if (clicked != -1) { activeField = clicked; editBuf = *fields[clicked].target; }
+        if (clicked != -1) { Component* cPtr = comp; TouchKeyboard::Open(fields[clicked].label, fields[clicked].target, [cPtr]() { if (auto* b = dynamic_cast<Battery*>(cPtr)) { b->value = Component::CleanSpiceValue(b->value); b->voltageValue = b->value; } if (auto* f = dynamic_cast<Fuse*>(cPtr)) { f->value = Component::CleanSpiceValue(f->value); f->isBurned = false; } if (auto* l = dynamic_cast<LED*>(cPtr)) { l->isBurned = false; } }); activeField = -1; }
         else if (activeField >= 0 && activeField < (int)fields.size()) {
             if (!editBuf.empty()) { *fields[activeField].target = editBuf; mod = true; }
             activeField = -1;

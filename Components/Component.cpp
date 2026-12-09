@@ -1,5 +1,6 @@
 #include "Component.h"
 #include "../Graphics/TextRenderer.h"
+#include "../UI/TouchKeyboard.h"
 
 void Component::DrawSimulationData() {
     if (!showSimulationData || type == "Ground") return;
@@ -13,16 +14,12 @@ void Component::DrawSimulationData() {
     TextRenderer::Draw(vS, x, y, 11.0f, {105,240,155,255});
     TextRenderer::Draw(iS, x, y + 13.0f, 11.0f, {255,210,95,255});
 }
+
 void Component::UpdateValueInput(Vector2 mp) {
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        if (CheckCollisionPointRec(mp, valueBox)) { isEditingValue = true; editBuffer = value; }
-        else isEditingValue = false;
-    }
-    if (isEditingValue) {
-        int k = GetCharPressed();
-        while (k > 0) { if (k>=32 && k<=125 && editBuffer.size()<12) editBuffer += (char)k; k = GetCharPressed(); }
-        if (IsKeyPressed(KEY_BACKSPACE) && !editBuffer.empty()) editBuffer.pop_back();
-        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) { if (!editBuffer.empty()) value = editBuffer; isEditingValue = false; }
-        if (IsKeyPressed(KEY_ESCAPE)) isEditingValue = false;
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, valueBox)) {
+        TouchKeyboard::Open(id + " (" + type + ")", &value, [this]() {
+            if (type == "Battery" || type == "Fuse") value = CleanSpiceValue(value);
+            isBurned = false;
+        });
     }
 }

@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "../Graphics/TextRenderer.h"
+#include "../UI/TouchKeyboard.h"
 #include "../Components/Resistor.h"
 #include "../Components/VarResistor.h"
 #include "../Components/Battery.h"
@@ -52,7 +53,7 @@ void Application::Init() {
 Vector2 Application::SnapToGrid(Vector2 p, float g) { return {std::round(p.x/g)*g, std::round(p.y/g)*g}; }
 
 bool Application::IsAnyComponentEditing() const {
-    if (propertiesPanel.IsEditingText()) return true;
+    if (TouchKeyboard::isOpen || propertiesPanel.IsEditingText()) return true;
     for (const auto& c : workspaceComponents) if (c->isEditingValue) return true;
     return false;
 }
@@ -486,7 +487,8 @@ void Application::HandleSidebarActions() {
 
 void Application::Update() {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
-
+    if (TouchKeyboard::justCommitted) { TouchKeyboard::justCommitted = false; if (circuitManager->IsPlaying()) RunSimulation(); }
+    if (TouchKeyboard::Update(sw, sh)) { circuitManager->Update(GetFrameTime()); return; }
     if (professionalUI.IsUndoClicked() || (IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Z))) { PerformUndo(); return; }
     if (professionalUI.IsRedoClicked() || (IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Y))) { PerformRedo(); return; }
 
@@ -772,6 +774,7 @@ void Application::Render() {
         DrawRectangleRounded(toast, 0.25f, 6, Fade({200,42,50,255}, 0.95f));
         TextRenderer::DrawCentered(errorMessage, toast, 15.0f, WHITE);
     }
+    TouchKeyboard::Draw(sw, sh);
     EndDrawing();
 }
 
